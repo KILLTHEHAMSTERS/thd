@@ -118,7 +118,8 @@ end
 
 local function kill(m)
     local h=m:FindFirstChild("Humanoid")
-    if not h then return end
+    _G.tfkilling=true
+    if not h then _G.tfkilling=false return end
     local last=h.Health
     local lastT=tick()
     local tpT,abT=0,tick()
@@ -130,23 +131,35 @@ local function kill(m)
     local combo=0
     while _G.tfa and alive() and h.Health>1 and m.Parent
           and not m:GetAttribute("CombatLifeEnded") do
-        if tick()-lastT>8 then break end
         local r=m:FindFirstChild("HumanoidRootPart")
         if r then pcall(tp,r.Position,2) end
         if combo>=4 then
-            _G.tfs="combo reset" task.wait(.45)
+            _G.tfs="combo reset" task.wait(.2)
             combo=0
             if r then pcall(tp,r.Position,2) end
         end
         local f=isrbxactive()
+        local _,mh=me()
+        local hr=1
+        if mh and mh.MaxHealth and mh.MaxHealth>0 then hr=mh.Health/mh.MaxHealth end
+        -- clear stun/grab attributes so M1 isn't locally gated
+        local myCh=lp.Character
+        if myCh then
+            pcall(function()
+                if myCh:GetAttribute("Stunned") then myCh:SetAttribute("Stunned",false) end
+                if myCh:GetAttribute("PassedOut") then myCh:SetAttribute("PassedOut",false) end
+                if myCh:GetAttribute("Gripped") then myCh:SetAttribute("Gripped",false) end
+            end)
+            for _,n in ipairs({"MobilityLocks","Grab","WeldGrab"}) do
+                local c=myCh:FindFirstChild(n)
+                if c then pcall(function() c.Parent=nil end) end
+            end
+        end
         if f then
             pcall(setrobloxinput,true)
             pcall(function() mouse1press() task.wait(.02) mouse1release() end)
             sw=sw+1 combo=combo+1
         end
-        local _,mh=me()
-        local hr=1
-        if mh and mh.MaxHealth and mh.MaxHealth>0 then hr=mh.Health/mh.MaxHealth end
         if f and hr>=.7 and tick()-abT>2 then
             pcall(tap,abil[ai],.04)
             ai=ai+1
@@ -155,13 +168,14 @@ local function kill(m)
         end
         _G.tfname=m.Name _G.tfhp=h.Health _G.tfmaxhp=h.MaxHealth or h.Health
         _G.tfs="killing "..m.Name.." sw="..sw..(f and "" or " [focus]")
-        task.wait(hr<.7 and .1 or .2)
+        task.wait(hr<.7 and .08 or .15)
         if h.Health<last then last=h.Health lastT=tick() end
     end
     if (not m.Parent or h.Health<=1 or m:GetAttribute("CombatLifeEnded")) and not counted then
         _G.tfkills=_G.tfkills+1
     end
     _G.tfname="" _G.tfhp=0 _G.tfmaxhp=0
+    _G.tfkilling=false
 end
 
 local function loot(rank)
@@ -175,14 +189,6 @@ local function loot(rank)
         for _,x in ipairs(d) do
             if not _G.tfa or not alive() then break end
             if x.Parent and x:GetAttribute("ItemName")~="Table Turkey" then
-                -- repel incoming attackers with X if HP dropped since last pass
-                local _,myH=me()
-                if myH and myH.Health<lastHP-0.5 and isrbxactive() then
-                    pcall(tap,0x58,.08)
-                    lastHP=myH.Health
-                elseif myH then
-                    lastHP=myH.Health
-                end
                 local an
                 for _,q in ipairs(x:GetDescendants()) do
                     if (q.Name=="Root" or q.Name=="Anchor" or q.Name=="Handle") and q:IsA("BasePart") then an=q break end
@@ -197,16 +203,33 @@ local function loot(rank)
                     local r=me()
                     if r then
                         r.CFrame=CFrame.new(an.Position.X,an.Position.Y+2,an.Position.Z)
-                        task.wait(.08)
-                        r.CFrame=CFrame.new(an.Position.X,an.Position.Y+1,an.Position.Z)
                         task.wait(.06)
                     end
                 end
-                for _,q in ipairs(x:GetDescendants()) do
-                    if q.ClassName=="ProximityPrompt" and x.Parent then
-                        pcall(fireproximityprompt,q) task.wait(.04)
-                        if x.Parent then pcall(fireproximityprompt,q) task.wait(.04) end
+                -- scan for nearby real players; X repel if any within 18 studs
+                local me1=me()
+                if me1 and isrbxactive() then
+                    for _,plr in ipairs(game:GetService("Players"):GetPlayers()) do
+                        if plr~=lp then
+                            local pc=plr.Character
+                            local phrp=pc and pc:FindFirstChild("HumanoidRootPart")
+                            if phrp and (phrp.Position-me1.Position).Magnitude<18 then
+                                pcall(tap,0x58,.08)
+                                break
+                            end
+                        end
                     end
+                end
+                -- spam H pickup (fireproximityprompt needs hybrid + spams output)
+                for i=1,8 do
+                    if not x.Parent then break end
+                    if an and me1 then
+                        me1.CFrame=CFrame.new(an.Position.X,an.Position.Y+1,an.Position.Z)
+                    end
+                    if isrbxactive() then
+                        pcall(function() keypress(0x48) task.wait(.05) keyrelease(0x48) end)
+                    end
+                    task.wait(.04)
                 end
                 if not x.Parent then
                     got=got+1 _G.tfloot=_G.tfloot+1
@@ -223,27 +246,59 @@ end
 
 task.spawn(function()
     while not _G.tfk do
-        if _G.tfa then
+        if _G.tfa and not _G.tfkilling then
             pcall(function()
+                local r=me()
+                if not r then return end
+                local mp=r.Position
                 for _,x in ipairs(drops()) do
-                    if not x.Parent then return end
+                    if _G.tfkilling or not x.Parent then return end
                     if x:GetAttribute("ItemName")~="Table Turkey" then
-                        local nm=itemName(x)
+                        local anchor
                         for _,q in ipairs(x:GetDescendants()) do
-                            if q.ClassName=="ProximityPrompt" and x.Parent then
-                                pcall(fireproximityprompt,q) task.wait(.05)
-                            end
+                            if q:IsA("BasePart") then anchor=q break end
                         end
-                        if not x.Parent then
-                            _G.tfloot=_G.tfloot+1
-                            table.insert(_G.tfitems,1,nm)
-                            while #_G.tfitems>5 do table.remove(_G.tfitems) end
+                        if anchor and (anchor.Position-mp).Magnitude<15 then
+                            local nm=itemName(x)
+                            if isrbxactive() then
+                                pcall(function() keypress(0x48) task.wait(.3) keyrelease(0x48) end)
+                            end
+                            if not x.Parent then
+                                _G.tfloot=_G.tfloot+1
+                                table.insert(_G.tfitems,1,nm)
+                                while #_G.tfitems>5 do table.remove(_G.tfitems) end
+                            end
                         end
                     end
                 end
             end)
         end
         task.wait(4)
+    end
+end)
+
+-- unstick watchdog: if farm is active but character hasn't moved in 3s, nudge it
+task.spawn(function()
+    local lastPos,lastT=nil,tick()
+    while not _G.tfk do
+        if _G.tfa and alive() then
+            local r=me()
+            if r then
+                if lastPos and (r.Position-lastPos).Magnitude<1 then
+                    if tick()-lastT>3 then
+                        pcall(function() r.CFrame=r.CFrame+Vector3.new(0,4,0) end)
+                        task.wait(.2)
+                        lastT=tick()
+                    end
+                else
+                    lastT=tick()
+                end
+                lastPos=r.Position
+            end
+        else
+            lastT=tick() lastPos=nil
+        end
+        task.wait(.5)
     end
 end)
 
